@@ -1,0 +1,9 @@
+{
+  "servers": {
+    "marketmind": {
+      "type": "stdio",
+      "command": "${workspaceFolder}\\backend\\venv\\Scripts\\python.exe",
+      "args": ["${workspaceFolder}\\backend\\mcp_server.py"]
+    }
+  }
+}
