@@ -1,7 +1,4 @@
+node_modules/
+dist/
 .env
-venv/
-__pycache__/
-.pytest_cache/
-*.db
-models/
-tests/
+npm-debug.log

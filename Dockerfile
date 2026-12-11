@@ -1,10 +1,14 @@
-FROM python:3.12-slim
+FROM node:22-alpine AS build
 
 WORKDIR /app
-COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt gunicorn
+COPY package*.json ./
+RUN npm ci
 COPY . .
-RUN mkdir -p /data/models
+ARG VITE_API_URL=/api
+ENV VITE_API_URL=${VITE_API_URL}
+RUN npm run build
 
-EXPOSE 5000
-CMD ["sh", "-c", "gunicorn -b 0.0.0.0:5000 --timeout 120 'run:app'"]
+FROM nginx:1.27-alpine
+COPY nginx.conf /etc/nginx/conf.d/default.conf
+COPY --from=build /app/dist /usr/share/nginx/html
+EXPOSE 80
