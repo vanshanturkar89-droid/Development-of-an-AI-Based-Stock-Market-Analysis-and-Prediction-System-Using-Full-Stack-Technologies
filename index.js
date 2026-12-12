@@ -1,350 +1,712 @@
-"use strict";
-Object.defineProperty(exports, "__esModule", { value: true });
-exports.parseCookie = parseCookie;
-exports.parse = parseCookie;
-exports.stringifyCookie = stringifyCookie;
-exports.stringifySetCookie = stringifySetCookie;
-exports.serialize = stringifySetCookie;
-exports.parseSetCookie = parseSetCookie;
-exports.stringifySetCookie = stringifySetCookie;
-exports.serialize = stringifySetCookie;
-/**
- * RegExp to match cookie-name in RFC 6265 sec 4.1.1
- * This refers out to the obsoleted definition of token in RFC 2616 sec 2.2
- * which has been replaced by the token definition in RFC 7230 appendix B.
- *
- * cookie-name       = token
- * token             = 1*tchar
- * tchar             = "!" / "#" / "$" / "%" / "&" / "'" /
- *                     "*" / "+" / "-" / "." / "^" / "_" /
- *                     "`" / "|" / "~" / DIGIT / ALPHA
- *
- * Note: Allowing more characters - https://github.com/jshttp/cookie/issues/191
- * Allow same range as cookie value, except `=`, which delimits end of name.
- */
-const cookieNameRegExp = /^[\u0021-\u003A\u003C\u003E-\u007E]+$/;
-/**
- * RegExp to match cookie-value in RFC 6265 sec 4.1.1
- *
- * cookie-value      = *cookie-octet / ( DQUOTE *cookie-octet DQUOTE )
- * cookie-octet      = %x21 / %x23-2B / %x2D-3A / %x3C-5B / %x5D-7E
- *                     ; US-ASCII characters excluding CTLs,
- *                     ; whitespace DQUOTE, comma, semicolon,
- *                     ; and backslash
- *
- * Allowing more characters: https://github.com/jshttp/cookie/issues/191
- * Comma, backslash, and DQUOTE are not part of the parsing algorithm.
- */
-const cookieValueRegExp = /^[\u0021-\u003A\u003C-\u007E]*$/;
-/**
- * RegExp to match domain-value in RFC 6265 sec 4.1.1
- *
- * domain-value      = <subdomain>
- *                     ; defined in [RFC1034], Section 3.5, as
- *                     ; enhanced by [RFC1123], Section 2.1
- * <subdomain>       = <label> | <subdomain> "." <label>
- * <label>           = <let-dig> [ [ <ldh-str> ] <let-dig> ]
- *                     Labels must be 63 characters or less.
- *                     'let-dig' not 'letter' in the first char, per RFC1123
- * <ldh-str>         = <let-dig-hyp> | <let-dig-hyp> <ldh-str>
- * <let-dig-hyp>     = <let-dig> | "-"
- * <let-dig>         = <letter> | <digit>
- * <letter>          = any one of the 52 alphabetic characters A through Z in
- *                     upper case and a through z in lower case
- * <digit>           = any one of the ten digits 0 through 9
- *
- * Keep support for leading dot: https://github.com/jshttp/cookie/issues/173
- *
- * > (Note that a leading %x2E ("."), if present, is ignored even though that
- * character is not permitted, but a trailing %x2E ("."), if present, will
- * cause the user agent to ignore the attribute.)
- */
-const domainValueRegExp = /^([.]?[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)([.][a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$/i;
-/**
- * RegExp to match path-value in RFC 6265 sec 4.1.1
- *
- * path-value        = <any CHAR except CTLs or ";">
- * CHAR              = %x01-7F
- *                     ; defined in RFC 5234 appendix B.1
- */
-const pathValueRegExp = /^[\u0020-\u003A\u003D-\u007E]*$/;
-/**
- * RegExp to match max-age-value in RFC 6265 sec 5.6.2
- */
-const maxAgeRegExp = /^-?\d+$/;
-const __toString = Object.prototype.toString;
-const NullObject = /* @__PURE__ */ (() => {
-    const C = function () { };
-    C.prototype = Object.create(null);
-    return C;
-})();
-/**
- * Parse a `Cookie` header.
- *
- * Parse the given cookie header string into an object
- * The object has the various cookies as keys(names) => values
- */
-function parseCookie(str, options) {
-    const obj = new NullObject();
-    const len = str.length;
-    // RFC 6265 sec 4.1.1, RFC 2616 2.2 defines a cookie name consists of one char minimum, plus '='.
-    if (len < 2)
-        return obj;
-    const dec = options?.decode || decode;
-    let index = 0;
-    do {
-        const eqIdx = eqIndex(str, index, len);
-        if (eqIdx === -1)
-            break; // No more cookie pairs.
-        const endIdx = endIndex(str, index, len);
-        if (eqIdx > endIdx) {
-            // backtrack on prior semicolon
-            index = str.lastIndexOf(";", eqIdx - 1) + 1;
-            continue;
-        }
-        const key = valueSlice(str, index, eqIdx);
-        // only assign once
-        if (obj[key] === undefined) {
-            obj[key] = dec(valueSlice(str, eqIdx + 1, endIdx));
-        }
-        index = endIdx + 1;
-    } while (index < len);
-    return obj;
+let { execFileSync, execSync } = require('child_process')
+let escalade = require('escalade/sync')
+let { existsSync, readFileSync, unlinkSync, writeFileSync } = require('fs')
+let { dirname, join } = require('path')
+let pico = require('picocolors')
+
+let { detectEOL, detectIndent } = require('./utils')
+
+function BrowserslistUpdateError(message) {
+  this.name = 'BrowserslistUpdateError'
+  this.message = message
+  this.browserslist = true
+  if (Error.captureStackTrace) {
+    Error.captureStackTrace(this, BrowserslistUpdateError)
+  }
 }
-/**
- * Stringifies an object into an HTTP `Cookie` header.
- */
-function stringifyCookie(cookie, options) {
-    const enc = options?.encode || encodeURIComponent;
-    const cookieStrings = [];
-    for (const name of Object.keys(cookie)) {
-        const val = cookie[name];
-        if (val === undefined)
-            continue;
-        if (!cookieNameRegExp.test(name)) {
-            throw new TypeError(`cookie name is invalid: ${name}`);
-        }
-        const value = enc(val);
-        if (!cookieValueRegExp.test(value)) {
-            throw new TypeError(`cookie val is invalid: ${val}`);
-        }
-        cookieStrings.push(`${name}=${value}`);
-    }
-    return cookieStrings.join("; ");
+
+BrowserslistUpdateError.prototype = Error.prototype
+
+const YARN_CMD = process.env.HADOOP_HOME ? 'yarnpkg' : 'yarn'
+
+/* c8 ignore next 3 */
+function defaultPrint(str) {
+  process.stdout.write(str)
 }
-function stringifySetCookie(_name, _val, _opts) {
-    const cookie = typeof _name === "object"
-        ? _name
-        : { ..._opts, name: _name, value: String(_val) };
-    const options = typeof _val === "object" ? _val : _opts;
-    const enc = options?.encode || encodeURIComponent;
-    if (!cookieNameRegExp.test(cookie.name)) {
-        throw new TypeError(`argument name is invalid: ${cookie.name}`);
-    }
-    const value = cookie.value ? enc(cookie.value) : "";
-    if (!cookieValueRegExp.test(value)) {
-        throw new TypeError(`argument val is invalid: ${cookie.value}`);
-    }
-    let str = cookie.name + "=" + value;
-    if (cookie.maxAge !== undefined) {
-        if (!Number.isInteger(cookie.maxAge)) {
-            throw new TypeError(`option maxAge is invalid: ${cookie.maxAge}`);
-        }
-        str += "; Max-Age=" + cookie.maxAge;
-    }
-    if (cookie.domain) {
-        if (!domainValueRegExp.test(cookie.domain)) {
-            throw new TypeError(`option domain is invalid: ${cookie.domain}`);
-        }
-        str += "; Domain=" + cookie.domain;
-    }
-    if (cookie.path) {
-        if (!pathValueRegExp.test(cookie.path)) {
-            throw new TypeError(`option path is invalid: ${cookie.path}`);
-        }
-        str += "; Path=" + cookie.path;
-    }
-    if (cookie.expires) {
-        if (!isDate(cookie.expires) || !Number.isFinite(cookie.expires.valueOf())) {
-            throw new TypeError(`option expires is invalid: ${cookie.expires}`);
-        }
-        str += "; Expires=" + cookie.expires.toUTCString();
-    }
-    if (cookie.httpOnly) {
-        str += "; HttpOnly";
-    }
-    if (cookie.secure) {
-        str += "; Secure";
-    }
-    if (cookie.partitioned) {
-        str += "; Partitioned";
-    }
-    if (cookie.priority) {
-        const priority = typeof cookie.priority === "string"
-            ? cookie.priority.toLowerCase()
-            : undefined;
-        switch (priority) {
-            case "low":
-                str += "; Priority=Low";
-                break;
-            case "medium":
-                str += "; Priority=Medium";
-                break;
-            case "high":
-                str += "; Priority=High";
-                break;
-            default:
-                throw new TypeError(`option priority is invalid: ${cookie.priority}`);
-        }
-    }
-    if (cookie.sameSite) {
-        const sameSite = typeof cookie.sameSite === "string"
-            ? cookie.sameSite.toLowerCase()
-            : cookie.sameSite;
-        switch (sameSite) {
-            case true:
-            case "strict":
-                str += "; SameSite=Strict";
-                break;
-            case "lax":
-                str += "; SameSite=Lax";
-                break;
-            case "none":
-                str += "; SameSite=None";
-                break;
-            default:
-                throw new TypeError(`option sameSite is invalid: ${cookie.sameSite}`);
-        }
-    }
-    return str;
+
+function detectLockfile() {
+  let packageDir = escalade('.', (dir, names) => {
+    return names.indexOf('package.json') !== -1 ? dir : ''
+  })
+
+  if (!packageDir) {
+    throw new BrowserslistUpdateError(
+      'Cannot find package.json. ' +
+        'Is this the right directory to run `npx update-browserslist-db` in?'
+    )
+  }
+
+  let lockfileNpm = join(packageDir, 'package-lock.json')
+  let lockfileShrinkwrap = join(packageDir, 'npm-shrinkwrap.json')
+  let lockfileYarn = join(packageDir, 'yarn.lock')
+  let lockfilePnpm = join(packageDir, 'pnpm-lock.yaml')
+  let lockfileAube = join(packageDir, 'aube-lock.yaml')
+  let lockfileBun = join(packageDir, 'bun.lock')
+  let lockfileBunBinary = join(packageDir, 'bun.lockb')
+  let lockfileDeno = join(packageDir, 'deno.lock')
+
+  if (existsSync(lockfileAube)) {
+    return { file: lockfileAube, mode: 'aube' }
+  } else if (existsSync(lockfilePnpm)) {
+    return { file: lockfilePnpm, mode: 'pnpm' }
+  } else if (existsSync(lockfileBun) || existsSync(lockfileBunBinary)) {
+    return { file: lockfileBun, mode: 'bun' }
+  } else if (existsSync(lockfileNpm)) {
+    return { file: lockfileNpm, mode: 'npm' }
+  } else if (existsSync(lockfileYarn)) {
+    let lock = { file: lockfileYarn, mode: 'yarn' }
+    lock.content = readFileSync(lock.file).toString()
+    lock.version = /# yarn lockfile v1/.test(lock.content) ? 1 : 2
+    return lock
+  } else if (existsSync(lockfileShrinkwrap)) {
+    return { file: lockfileShrinkwrap, mode: 'npm' }
+  } else if (existsSync(lockfileDeno)) {
+    return { file: lockfileDeno, mode: 'deno' }
+  }
+  throw new BrowserslistUpdateError(
+    'No lockfile found. Run "npm install", "yarn install", "pnpm install", "bun install", "deno install" or "aube install"'
+  )
 }
-/**
- * Deserialize a `Set-Cookie` header into an object.
- *
- * deserialize('foo=bar; httpOnly')
- *   => { name: 'foo', value: 'bar', httpOnly: true }
- */
-function parseSetCookie(str, options) {
-    const dec = options?.decode || decode;
-    const len = str.length;
-    const endIdx = endIndex(str, 0, len);
-    const eqIdx = eqIndex(str, 0, endIdx);
-    const setCookie = eqIdx === -1
-        ? { name: "", value: dec(valueSlice(str, 0, endIdx)) }
-        : {
-            name: valueSlice(str, 0, eqIdx),
-            value: dec(valueSlice(str, eqIdx + 1, endIdx)),
-        };
-    let index = endIdx + 1;
-    while (index < len) {
-        const endIdx = endIndex(str, index, len);
-        const eqIdx = eqIndex(str, index, endIdx);
-        const attr = eqIdx === -1
-            ? valueSlice(str, index, endIdx)
-            : valueSlice(str, index, eqIdx);
-        const val = eqIdx === -1 ? undefined : valueSlice(str, eqIdx + 1, endIdx);
-        switch (attr.toLowerCase()) {
-            case "httponly":
-                setCookie.httpOnly = true;
-                break;
-            case "secure":
-                setCookie.secure = true;
-                break;
-            case "partitioned":
-                setCookie.partitioned = true;
-                break;
-            case "domain":
-                setCookie.domain = val;
-                break;
-            case "path":
-                setCookie.path = val;
-                break;
-            case "max-age":
-                if (val && maxAgeRegExp.test(val))
-                    setCookie.maxAge = Number(val);
-                break;
-            case "expires":
-                if (!val)
-                    break;
-                const date = new Date(val);
-                if (Number.isFinite(date.valueOf()))
-                    setCookie.expires = date;
-                break;
-            case "priority":
-                if (!val)
-                    break;
-                const priority = val.toLowerCase();
-                if (priority === "low" ||
-                    priority === "medium" ||
-                    priority === "high") {
-                    setCookie.priority = priority;
-                }
-                break;
-            case "samesite":
-                if (!val)
-                    break;
-                const sameSite = val.toLowerCase();
-                if (sameSite === "lax" ||
-                    sameSite === "strict" ||
-                    sameSite === "none") {
-                    setCookie.sameSite = sameSite;
-                }
-                break;
+
+function getLatestInfo(lock) {
+  try {
+    if (lock.mode === 'yarn') {
+      if (lock.version === 1) {
+        let yarnMajorVersion = getYarnMajor()
+        if (yarnMajorVersion !== 1) {
+          throw new BrowserslistUpdateError(
+            'This project has a Yarn v1 (classic) lockfile, but the installed ' +
+              `Yarn is Berry v${yarnMajorVersion}. Install and activate Yarn classic ` +
+              'to update caniuse-lite.'
+          )
         }
-        index = endIdx + 1;
+        return JSON.parse(
+          execSync(YARN_CMD + ' info caniuse-lite --json').toString()
+        ).data
+      } else {
+        return JSON.parse(
+          execSync(YARN_CMD + ' npm info caniuse-lite --json').toString()
+        )
+      }
     }
-    return setCookie;
-}
-/**
- * Find the `;` character between `min` and `len` in str.
- */
-function endIndex(str, min, len) {
-    const index = str.indexOf(";", min);
-    return index === -1 ? len : index;
-}
-/**
- * Find the `=` character between `min` and `max` in str.
- */
-function eqIndex(str, min, max) {
-    const index = str.indexOf("=", min);
-    return index < max ? index : -1;
-}
-/**
- * Slice out a value between startPod to max.
- */
-function valueSlice(str, min, max) {
-    let start = min;
-    let end = max;
-    do {
-        const code = str.charCodeAt(start);
-        if (code !== 0x20 /*   */ && code !== 0x09 /* \t */)
-            break;
-    } while (++start < end);
-    while (end > start) {
-        const code = str.charCodeAt(end - 1);
-        if (code !== 0x20 /*   */ && code !== 0x09 /* \t */)
-            break;
-        end--;
+    if (lock.mode === 'pnpm') {
+      return JSON.parse(execSync('pnpm info caniuse-lite --json').toString())
     }
-    return str.slice(start, end);
+    if (lock.mode === 'bun') {
+      return JSON.parse(execSync('bun info caniuse-lite --json').toString())
+    }
+    if (lock.mode === 'aube') {
+      return JSON.parse(execSync('aube info caniuse-lite --json').toString())
+    }
+    if (lock.mode === 'deno') {
+      let result = JSON.parse(
+        execSync(
+          'deno run -A npm:npm show caniuse-lite version --json'
+        ).toString()
+      )
+      return { version: Array.isArray(result) ? result[0] : result }
+    }
+
+    return JSON.parse(execSync('npm show caniuse-lite --json').toString())
+  } catch (e) {
+    // ENOENT / status 127 are the POSIX "command not found" signals. cmd.exe
+    // instead reports `'<binary>' is not recognized as an internal or external
+    // command`. Anchor that phrase to the binary we actually launched so an
+    // unrelated "is not recognized" line in a real failure's output (e.g. a
+    // nested tool) is not mistaken for a missing package manager.
+    let binary = lock.mode === 'yarn' ? YARN_CMD : lock.mode
+    let missingOnWindows = new RegExp(
+      "'" + binary + "' is not recognized as an internal or external command"
+    )
+    if (
+      e.code === 'ENOENT' ||
+      e.status === 127 ||
+      missingOnWindows.test(commandErrorText(e))
+    ) {
+      throw new BrowserslistUpdateError(
+        'Cannot find ' +
+          lock.mode +
+          ' binary in PATH. Please install ' +
+          lock.mode +
+          ' or run updates manually.'
+      )
+    }
+    throw e
+  }
 }
+
+function getYarnMajor() {
+  let version = execSync(YARN_CMD + ' --version').toString().trim()
+  return Number(version.split('.')[0])
+}
+
+function getBrowsers() {
+  let browserslist = require('browserslist')
+  return browserslist().reduce((result, entry) => {
+    if (!result[entry[0]]) {
+      result[entry[0]] = []
+    }
+    result[entry[0]].push(entry[1])
+    return result
+  }, {})
+}
+
+function diffBrowsers(old, current) {
+  let browsers = Object.keys(old).concat(
+    Object.keys(current).filter(browser => old[browser] === undefined)
+  )
+  return browsers
+    .map(browser => {
+      let oldVersions = old[browser] || []
+      let currentVersions = current[browser] || []
+      let common = oldVersions.filter(v => currentVersions.includes(v))
+      let added = currentVersions.filter(v => !common.includes(v))
+      let removed = oldVersions.filter(v => !common.includes(v))
+      return removed
+        .map(v => pico.red('- ' + browser + ' ' + v))
+        .concat(added.map(v => pico.green('+ ' + browser + ' ' + v)))
+    })
+    .reduce((result, array) => result.concat(array), [])
+    .join('\n')
+}
+
+function updateNpmLockfile(lock, latest) {
+  let metadata = { latest, versions: [] }
+  let content = deletePackage(JSON.parse(lock.content), metadata)
+  metadata.content = JSON.stringify(content, null, detectIndent(lock.content))
+  return metadata
+}
+
+function deletePackage(node, metadata) {
+  if (node.dependencies) {
+    if (node.dependencies['caniuse-lite']) {
+      let version = node.dependencies['caniuse-lite'].version
+      metadata.versions[version] = true
+      delete node.dependencies['caniuse-lite']
+    }
+    for (let i in node.dependencies) {
+      node.dependencies[i] = deletePackage(node.dependencies[i], metadata)
+    }
+  }
+  if (node.packages) {
+    for (let path in node.packages) {
+      if (path.endsWith('/caniuse-lite')) {
+        metadata.versions[node.packages[path].version] = true
+        delete node.packages[path]
+      }
+    }
+  }
+  return node
+}
+
+let yarnVersionRe = /version "(.*?)"/
+
+function updateYarnLockfile(lock, latest) {
+  // Split entries on blank lines using LF. A CRLF lockfile has `\r\n\r\n`
+  // between entries, which `\n{2,}` cannot match, so the whole file would
+  // collapse into one block and no version be detected. CRLF can occur on any
+  // OS (git autocrlf, editor settings), so normalize regardless of platform;
+  // updateLockfile restores the original EOL on the returned content.
+  let normalized = lock.content.replace(/\r\n/g, '\n')
+  let blocks = normalized.split(/(\n{2,})/).map(block => {
+    return block.split('\n')
+  })
+  let versions = {}
+  blocks.forEach(lines => {
+    if (lines[0].indexOf('caniuse-lite@') !== -1) {
+      let match = yarnVersionRe.exec(lines[1])
+      versions[match[1]] = true
+      if (match[1] !== latest.version) {
+        lines[1] = lines[1].replace(
+          /version "[^"]+"/,
+          'version "' + latest.version + '"'
+        )
+        lines[2] = lines[2].replace(
+          /resolved "[^"]+"/,
+          'resolved "' + latest.dist.tarball + '"'
+        )
+        if (lines.length === 4) {
+          lines[3] = latest.dist.integrity
+            ? lines[3].replace(
+                /integrity .+/,
+                'integrity ' + latest.dist.integrity
+              )
+            : ''
+        }
+      }
+    }
+  })
+  let content = blocks.map(lines => lines.join('\n')).join('')
+  return { content, versions }
+}
+
+function updateLockfile(lock, latest) {
+  if (!lock.content) lock.content = readFileSync(lock.file).toString()
+
+  let updatedLockFile
+  if (lock.mode === 'yarn') {
+    updatedLockFile = updateYarnLockfile(lock, latest)
+  } else {
+    updatedLockFile = updateNpmLockfile(lock, latest)
+  }
+  updatedLockFile.content = updatedLockFile.content.replace(
+    /\n/g,
+    detectEOL(lock.content)
+  )
+  return updatedLockFile
+}
+
+function updatePackageManually(print, lock, latest) {
+  let lockfileData = updateLockfile(lock, latest)
+  let caniuseVersions = Object.keys(lockfileData.versions).sort()
+  if (caniuseVersions.length === 1 && caniuseVersions[0] === latest.version) {
+    print(
+      'Installed version:       ' +
+        pico.bold(pico.green(caniuseVersions[0])) +
+        '\n' +
+        pico.bold(pico.green('caniuse-lite is up to date')) +
+        '\n'
+    )
+    return
+  }
+
+  if (caniuseVersions.length === 0) {
+    caniuseVersions[0] = 'none'
+  }
+  print(
+    'Installed version' +
+      (caniuseVersions.length === 1 ? ':       ' : 's:      ') +
+      pico.bold(pico.red(caniuseVersions.join(', '))) +
+      '\n' +
+      'Removing old caniuse-lite from lock file\n'
+  )
+  writeFileSync(lock.file, lockfileData.content)
+
+  let install =
+    lock.mode === 'yarn' ? YARN_CMD + ' add -W' : lock.mode + ' install'
+  print(
+    'Installing new caniuse-lite version\n' +
+      pico.yellow('$ ' + install + ' caniuse-lite baseline-browser-mapping') +
+      '\n'
+  )
+  try {
+    execSync(install + ' caniuse-lite baseline-browser-mapping')
+  } catch (e) /* c8 ignore start */ {
+    print(
+      pico.red(
+        '\n' +
+          e.stack +
+          '\n\n' +
+          'Problem with `' +
+          install +
+          ' caniuse-lite` call. ' +
+          'Run it manually.\n'
+      )
+    )
+    process.exit(1)
+  } /* c8 ignore end */
+
+  let del =
+    lock.mode === 'yarn' ? YARN_CMD + ' remove -W' : lock.mode + ' uninstall'
+  print(
+    'Cleaning package.json dependencies from caniuse-lite\n' +
+      pico.yellow('$ ' + del + ' caniuse-lite baseline-browser-mapping') +
+      '\n'
+  )
+  execSync(del + ' caniuse-lite baseline-browser-mapping')
+}
+
 /**
- * URL-decode string value. Optimized to skip native call when no %.
+ * Bun cannot update a transitive dependency by name: `bun update caniuse-lite`
+ * adds caniuse-lite to package.json as a new direct dependency at the latest
+ * version and leaves every nested copy - the ones that actually get resolved at
+ * runtime - on the old version. A temporary `overrides` entry reaches those,
+ * and the resolutions survive once it is taken back out.
  */
-function decode(str) {
-    if (str.indexOf("%") === -1)
-        return str;
+function updateBun(print, lock, latest) {
+  let pkgFile = join(dirname(lock.file), 'package.json')
+  let original = readFileSync(pkgFile)
+  let pkg = JSON.parse(original.toString())
+  let withOverride = {
+    ...pkg,
+    overrides: {
+      ...pkg.overrides,
+      'baseline-browser-mapping': 'latest',
+      'caniuse-lite': latest.version
+    }
+  }
+
+  // The file is restored byte for byte below, so its formatting does not matter.
+  writeFileSync(pkgFile, JSON.stringify(withOverride, null, 2) + '\n')
+
+  print(
+    'Updating caniuse-lite version\n' +
+      pico.yellow('$ bun install') +
+      ' (with a temporary caniuse-lite override)\n'
+  )
+  try {
+    execSync('bun install')
+  } catch (e) /* c8 ignore start */ {
+    writeFileSync(pkgFile, original)
+    print(pico.red(e.stdout.toString()))
+    print(
+      pico.red(
+        '\n' +
+          e.stack +
+          '\n\n' +
+          'Problem with `bun install` call. ' +
+          'Run it manually.\n'
+      )
+    )
+    process.exit(1)
+  } /* c8 ignore end */
+
+  writeFileSync(pkgFile, original)
+  updateWith(print, 'bun install', 'Removing the temporary override')
+}
+
+function commandErrorText(error) {
+  return [error.message, error.stdout, error.stderr]
+    .filter(Boolean)
+    .map(i => i.toString())
+    .join('\n')
+}
+
+function quotePnpmArg(arg) {
+  // cmd.exe expands %VAR% and !VAR! even inside double quotes. It also ignores
+  // the backslash in `\"`, so JSON values end up outside its quotes, where
+  // ^ & | < > ( ) run commands or redirect output. Refuse rather than run
+  // a mangled command.
+  if (/[%!^&|<>()]/.test(arg)) {
+    throw new BrowserslistUpdateError(
+      'Cannot safely pass any of %!^&|<>() to pnpm on Windows: ' + arg
+    )
+  }
+  if (!/[\s"]/.test(arg)) return arg
+  // Escape embedded quotes (doubling any backslash run that precedes them) and
+  // double a trailing backslash run so it cannot escape the closing quote.
+  return '"' + arg.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, '$1$1') + '"'
+}
+
+function runPnpm(args, options = {}) {
+  // Node on Windows cannot launch pnpm's `.cmd` shim without a shell
+  if (process.platform === 'win32') {
+    return execFileSync('pnpm', args.map(quotePnpmArg), {
+      ...options,
+      shell: true
+    })
+  }
+
+  return execFileSync('pnpm', args, options)
+}
+
+function getPnpmConfig(name) {
+  let output = runPnpm([
+    'config',
+    'get',
+    name,
+    '--json'
+  ]).toString()
+  return output.trim() === 'undefined' ? undefined : JSON.parse(output)
+}
+
+function getPnpmPackageTimes(name) {
+  let times
+  try {
+    times = JSON.parse(
+      runPnpm(['info', name, 'time', '--json']).toString()
+    )
+  } catch (error) /* c8 ignore start */ {
+    throw new BrowserslistUpdateError(
+      'Cannot read publication dates of ' +
+        name +
+        ' from pnpm. Refusing to bypass pnpm minimumReleaseAge.\n' +
+        commandErrorText(error)
+    )
+  } /* c8 ignore end */
+  if (!times || typeof times !== 'object' || Array.isArray(times)) {
+    /* c8 ignore next 6 */
+    throw new BrowserslistUpdateError(
+      'pnpm returned no publication dates for ' +
+        name +
+        '. Refusing to bypass pnpm minimumReleaseAge.'
+    )
+  }
+  return times
+}
+
+function getMatureVersion(name, minimumReleaseAge) {
+  let cutoff = Date.now() - minimumReleaseAge * 60 * 1000
+  let times = getPnpmPackageTimes(name)
+
+  let mature, matureTime
+  for (let version of Object.keys(times)) {
+    let time = Date.parse(times[version])
+    if (!/^\d+\.\d+\.\d+$/.test(version) || !(time <= cutoff)) continue
+    if (matureTime === undefined || time > matureTime) {
+      mature = version
+      matureTime = time
+    }
+  }
+
+  if (!mature) {
+    throw new BrowserslistUpdateError(
+      'Cannot find a ' +
+        name +
+        ' version old enough for pnpm minimumReleaseAge (' +
+        minimumReleaseAge +
+        ' minutes). Wait for a release to pass the age gate and try again.'
+    )
+  }
+
+  return mature
+}
+
+function restoreFile(file, original) {
+  if (original === undefined) {
+    if (existsSync(file)) unlinkSync(file)
+  } else {
+    writeFileSync(file, original)
+  }
+}
+
+function updatePnpmStrict(print, lock, packages) {
+  let minimumReleaseAge = getPnpmConfig('minimumReleaseAge')
+  if (
+    typeof minimumReleaseAge !== 'number' ||
+    !Number.isFinite(minimumReleaseAge) ||
+    minimumReleaseAge <= 0
+  ) {
+    throw new BrowserslistUpdateError(
+      'Cannot read a valid pnpm minimumReleaseAge. Refusing to disable pnpm security checks.'
+    )
+  }
+
+  let versions = {}
+  for (let name of packages) {
+    versions[name] = getMatureVersion(name, minimumReleaseAge)
+  }
+
+  let originalOverrides = getPnpmConfig('overrides')
+  if (
+    originalOverrides === undefined ||
+    originalOverrides === null ||
+    Array.isArray(originalOverrides) ||
+    typeof originalOverrides !== 'object'
+  ) {
+    originalOverrides = {}
+  }
+  let temporaryOverrides = { ...originalOverrides, ...versions }
+  let packageDir = dirname(lock.file)
+  let workspaceFile = join(packageDir, 'pnpm-workspace.yaml')
+  let originalWorkspace = existsSync(workspaceFile)
+    ? readFileSync(workspaceFile)
+    : undefined
+  let originalLockfile = readFileSync(lock.file)
+  let packageFile = join(packageDir, 'package.json')
+  let originalPackage = existsSync(packageFile)
+    ? readFileSync(packageFile)
+    : undefined
+  let command = 'pnpm config set overrides'
+
+  print(
+    'Strict pnpm minimumReleaseAge detected\n' +
+      'Latest policy-compliant: ' +
+      pico.bold(pico.green(versions['caniuse-lite'])) +
+      '\n' +
+      Object.keys(versions)
+        .filter(name => name !== 'caniuse-lite')
+        .map(name => '  ' + name + ': ' + versions[name] + '\n')
+        .join('')
+  )
+
+  try {
+    runPnpm(
+      [
+        'config',
+        'set',
+        'overrides',
+        JSON.stringify(temporaryOverrides),
+        '--json',
+        '--location',
+        'project'
+      ],
+      { cwd: packageDir }
+    )
+
+    command = 'pnpm install --lockfile-only'
+    print(
+      'Updating caniuse-lite version\n' +
+        pico.yellow('$ ' + command) +
+        ' (with temporary policy-compliant overrides)\n'
+    )
+    runPnpm(['install', '--lockfile-only'], { cwd: packageDir })
+
+    restoreFile(workspaceFile, originalWorkspace)
+    // The lockfile no longer matches the restored overrides, and pnpm
+    // freezes the lockfile by default in CI
+    command = 'pnpm install --no-frozen-lockfile'
+    print(
+      'Removing temporary pnpm overrides\n' + pico.yellow('$ ' + command) + '\n'
+    )
+    runPnpm(['install', '--no-frozen-lockfile'], {
+      cwd: packageDir
+    })
+  } catch (error) /* c8 ignore start */ {
+    restoreFile(workspaceFile, originalWorkspace)
+    restoreFile(packageFile, originalPackage)
+    writeFileSync(lock.file, originalLockfile)
+    print(pico.red(commandErrorText(error)))
+    print(
+      pico.red('\n\nProblem with `' + command + '` call. Run it manually.\n')
+    )
+    process.exit(1)
+  } /* c8 ignore end */
+}
+
+function getLockedPackages(lock) {
+  let lockContent = readFileSync(lock.file).toString()
+  return lockContent.includes('baseline-browser-mapping')
+    ? ['caniuse-lite', 'baseline-browser-mapping']
+    : ['caniuse-lite']
+}
+
+function updatePnpm(print, lock) {
+  let packages = getLockedPackages(lock)
+  let command = 'pnpm up --depth=9999 --no-save ' + packages.join(' ')
+
+  print('Updating caniuse-lite version\n' + pico.yellow('$ ' + command) + '\n')
+  try {
+    runPnpm(['up', '--depth=9999', '--no-save', ...packages], {
+      stdio: 'pipe'
+    })
+  } catch (error) /* c8 ignore start */ {
+    let text = commandErrorText(error)
+    // pnpm versions before 12.4.2 can fail `up --no-save` under strict
+    // minimumReleaseAge. The error differs by version: 10 uses
+    // NO_MATURE_MATCHING_VERSION, 11 uses MINIMUM_RELEASE_AGE_VIOLATION, and
+    // 12.0–12.4.1 uses STRICT_MIN_RELEASE_AGE_REQUIRES_SAVE. In each case,
+    // resolve and pin the newest mature versions ourselves. pnpm 12.4.2+ does
+    // this natively and succeeds before reaching this catch.
+    if (
+      text.includes('ERR_PNPM_STRICT_MIN_RELEASE_AGE_REQUIRES_SAVE') ||
+      text.includes('ERR_PNPM_MINIMUM_RELEASE_AGE_VIOLATION') ||
+      text.includes('ERR_PNPM_NO_MATURE_MATCHING_VERSION')
+    ) {
+      updatePnpmStrict(print, lock, packages)
+    } else {
+      print(pico.red(text))
+      print(
+        pico.red('\n\nProblem with `' + command + '` call. Run it manually.\n')
+      )
+      process.exit(1)
+    }
+  } /* c8 ignore end */
+}
+
+/**
+ * aube ignores `--depth` and only refreshes direct dependencies, so
+ * `aube update caniuse-lite` leaves a transitive caniuse-lite where it is.
+ * Asking for `@latest` re-resolves every copy without touching package.json.
+ * aube rejects names that are not in the dependency graph, so
+ * baseline-browser-mapping is only passed when the lockfile has it.
+ * aube applies its own minimumReleaseAge to the `@latest` resolution.
+ */
+function updateAube(print, lock) {
+  let packages = getLockedPackages(lock)
+  updateWith(print, 'aube update ' + packages.map(i => i + '@latest').join(' '))
+}
+
+function updateWith(print, cmd, message = 'Updating caniuse-lite version') {
+  print(message + '\n' + pico.yellow('$ ' + cmd) + '\n')
+  try {
+    execSync(cmd)
+  } catch (e) /* c8 ignore start */ {
+    print(pico.red(e.stdout.toString()))
+    print(
+      pico.red(
+        '\n' +
+          e.stack +
+          '\n\n' +
+          'Problem with `' +
+          cmd +
+          '` call. ' +
+          'Run it manually.\n'
+      )
+    )
+    process.exit(1)
+  } /* c8 ignore end */
+}
+
+module.exports = function updateDB(print = defaultPrint) {
+  let lock = detectLockfile()
+  let latest = getLatestInfo(lock)
+
+  let listError
+  let oldList
+  try {
+    oldList = getBrowsers()
+  } catch (e) {
+    listError = e
+  }
+
+  print(
+    'Registry latest:         ' + pico.bold(pico.green(latest.version)) + '\n'
+  )
+
+  if (lock.mode === 'yarn' && lock.version !== 1) {
+    updateWith(print, YARN_CMD + ' up -R caniuse-lite baseline-browser-mapping')
+  } else if (lock.mode === 'pnpm') {
+    updatePnpm(print, lock)
+  } else if (lock.mode === 'bun') {
+    updateBun(print, lock, latest)
+  } else if (lock.mode === 'aube') {
+    updateAube(print, lock)
+  } else if (lock.mode === 'deno') {
+    updateWith(print, 'deno add npm:caniuse-lite npm:baseline-browser-mapping')
+    updateWith(
+      print,
+      'deno remove caniuse-lite baseline-browser-mapping',
+      'Cleaning package.json dependencies from caniuse-lite'
+    )
+  } else {
+    updatePackageManually(print, lock, latest)
+  }
+
+  print('caniuse-lite has been successfully updated\n')
+
+  let newList
+  if (!listError) {
     try {
-        return decodeURIComponent(str);
+      newList = getBrowsers()
+    } catch (e) /* c8 ignore start */ {
+      listError = e
+    } /* c8 ignore end */
+  }
+
+  if (listError) {
+    if (listError.message.includes("Cannot find module 'browserslist'")) {
+      print(
+        pico.gray(
+          'Install `browserslist` to your direct dependencies ' +
+            'to see target browser changes\n'
+        )
+      )
+    } else {
+      print(
+        pico.gray(
+          'Problem with browser list retrieval.\n' +
+            'Target browser changes won’t be shown.\n'
+        )
+      )
     }
-    catch (e) {
-        return str;
+  } else {
+    let changes = diffBrowsers(oldList, newList)
+    if (changes) {
+      print('\nTarget browser changes:\n')
+      print(changes + '\n')
+    } else {
+      print('\n' + pico.green('No target browser changes') + '\n')
     }
+  }
 }
-/**
- * Determine if value is a Date.
- */
-function isDate(val) {
-    return __toString.call(val) === "[object Date]";
-}
-//# sourceMappingURL=index.js.map
