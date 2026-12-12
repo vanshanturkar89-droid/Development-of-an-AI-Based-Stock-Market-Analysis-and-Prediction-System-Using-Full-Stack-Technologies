@@ -1,0 +1,134 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Stock AI - Analysis and Prediction</title>
+<style>
+:root{--bg:#0e1420;--card:#18202f;--fg:#e6ebf5;--mut:#8a97ad;--acc:#4f8cff;--up:#2fbf71;--down:#ef5b5b;--line:#2a3550}
+.light{--bg:#f4f6fb;--card:#fff;--fg:#162033;--mut:#5b6880;--line:#d5dbe8}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 system-ui,Segoe UI,sans-serif;transition:background .3s}
+.wrap{max-width:1000px;margin:auto;padding:16px}header{display:flex;justify-content:space-between;align-items:center}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;margin:12px 0}
+input,select,button{font:inherit;padding:8px 12px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--fg)}
+button{cursor:pointer;background:var(--acc);color:#fff;border:0}button.g{background:transparent;color:var(--fg);border:1px solid var(--line)}button.d{background:var(--down)}
+button:disabled{opacity:.5;cursor:wait}.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.row>input{flex:1;min-width:120px}
+nav{display:flex;gap:6px;flex-wrap:wrap}nav button.on{background:var(--acc);color:#fff}nav button{background:transparent;color:var(--fg);border:1px solid var(--line)}
+.up{color:var(--up)}.down{color:var(--down)}.mut{color:var(--mut);font-size:13px}canvas{width:100%;height:280px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}.grid div{background:var(--bg);padding:10px;border-radius:8px}
+.grid b{display:block;font-size:18px}li{display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid var(--line)}ul{list-style:none;padding:0;margin:0}
+#msg{min-height:24px;color:#e8b64c}.bot{white-space:pre-wrap;margin:6px 0}.you{margin:6px 0;color:var(--acc)}.sec{animation:f .3s}@keyframes f{from{opacity:0}to{opacity:1}}
+</style></head><body><div class="wrap">
+<header><h1>Stock AI</h1><div class="row"><button class="g" id="theme">Light / dark</button><button class="g" id="logout" hidden>Log out</button></div></header>
+<div id="msg" role="status"></div>
+<section id="auth" class="card" style="max-width:420px;margin:auto"><h2>Welcome</h2>
+<div class="row" style="flex-direction:column;align-items:stretch"><input id="u" placeholder="Login ID or username" aria-label="Login ID"><input id="e" placeholder="Email (only to register)" aria-label="Email"><input id="p" type="password" placeholder="Password" aria-label="Password">
+<button id="login">Log in</button><button class="g" id="register">Register</button></div>
+<div class="card"><b>Demo Login Credentials</b><div>Login ID: vansh@123 <button class="g" data-copy="vansh@123">Copy</button></div><div>Password: Password12345 <button class="g" data-copy="Password12345">Copy</button></div><div class="mut">Use these credentials for project demonstration.</div></div></section>
+<main id="app" hidden><nav id="nav"></nav>
+<section class="sec" data-tab="Dashboard"><div class="card"><div class="row"><select id="sym" aria-label="Stock"></select><input id="custom" placeholder="or type any symbol" style="max-width:180px"><select id="period"><option value="21">1 month</option><option value="63">3 months</option><option value="126">6 months</option><option value="252" selected>1 year</option><option value="0">5 years</option></select></div>
+<div class="row" style="margin-top:8px"><button id="live">Load live data</button><button class="g" id="csvbtn">Load CSV file</button><input type="file" id="csv" accept=".csv" hidden><button class="g" id="watch">Add to watchlist</button><button id="predict" style="background:var(--up)">Predict next close</button></div>
+<div class="mut" style="margin-top:6px">Live loading may be blocked by your browser. Then create a CSV with columns Date, Open, High, Low, Close, Volume, for example: <code>python -c "import yfinance as y;y.Ticker('TCS.NS').history(period='5y').to_csv('TCS.csv')"</code></div></div>
+<div class="card" id="quote">Load data to see the quote.</div><div class="card"><canvas id="chart"></canvas></div><div class="card" id="result">Predictions are experimental estimates, not guaranteed prices or financial advice.</div></section>
+<section class="sec" data-tab="Compare"><div class="card"><div class="row"><input id="cmp" value="TCS.NS, INFY.NS"><button id="compare">Compare % change (1 year)</button></div><div class="mut">Each symbol must be loaded on the Dashboard first.</div><canvas id="cchart"></canvas></div></section>
+<section class="sec" data-tab="Watchlist"><div class="card"><ul id="wl"></ul></div></section>
+<section class="sec" data-tab="History"><div class="card"><ul id="hl"></ul></div></section>
+<section class="sec" data-tab="StockBot"><div class="card"><div id="chat" aria-live="polite"></div><div class="row"><input id="q" placeholder="Ask: What is RSI?"><button id="send">Send</button><button class="g" id="clear">Clear</button></div></div></section>
+<section class="sec" data-tab="Profile"><div class="card" id="profile"></div></section></main></div>
+<script>
+//CORE-START
+function feats(R){const n=R.length,c=R.map(r=>r.c),out=[],ma=(i,k)=>{let s=0;for(let j=i-k+1;j<=i;j++)s+=c[j];return s/k},
+ema=k=>{const a=2/(k+1),e=[c[0]];for(let i=1;i<n;i++)e.push(a*c[i]+(1-a)*e[i-1]);return e},e12=ema(12),e26=ema(26);
+for(let i=0;i<n;i++){if(i<20){out.push(null);continue}let g=0,l=0;for(let j=i-13;j<=i;j++){const d=c[j]-c[j-1];d>0?g+=d:l-=d}
+const r=R[i];out.push([r.o,r.h,r.l,r.c,r.v,ma(i,5),ma(i,10),ma(i,20),g+l?100*g/(g+l):50,e12[i]-e26[i],c[i-1],c[i-2],c[i-3],c[i-5]])}return out}
+function rng(s){return()=>{s|=0;s=s+0x6D2B79F5|0;let t=Math.imul(s^s>>>15,1|s);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
+function tree(X,y,idx,depth,rnd){const m=idx.length;let sum=0;for(const i of idx)sum+=y[i];
+if(depth>=10||m<12)return{v:sum/m};let best=null;
+for(let f=0;f<X[0].length;f++){let lo=Infinity,hi=-Infinity;for(const i of idx){const x=X[i][f];if(x<lo)lo=x;if(x>hi)hi=x}if(lo===hi)continue;
+const t=lo+rnd()*(hi-lo);let sl=0,nl=0;for(const i of idx)if(X[i][f]<=t){sl+=y[i];nl++}const nr=m-nl;if(nl<5||nr<5)continue;
+const sc=sl*sl/nl+(sum-sl)*(sum-sl)/nr;if(!best||sc>best.sc)best={sc,f,t}}
+if(!best)return{v:sum/m};const L=[],Rr=[];for(const i of idx)(X[i][best.f]<=best.t?L:Rr).push(i);
+return{f:best.f,t:best.t,l:tree(X,y,L,depth+1,rnd),r:tree(X,y,Rr,depth+1,rnd)}}
+function forest(X,y,n=100){const rnd=rng(42),all=X.map((_,i)=>i);return Array.from({length:n},()=>tree(X,y,all,0,rnd))}
+function pf(F,x){let s=0;for(let nd of F){while(nd.f!==undefined)nd=x[nd.f]<=nd.t?nd.l:nd.r;s+=nd.v}return s/F.length}
+function runModel(R){const F=feats(R),n=R.length,idx=[];for(let i=0;i<n-1;i++)if(F[i])idx.push(i);
+if(idx.length<150)throw Error('Need at least about 170 trading days of data');
+const X=idx.map(i=>F[i]),y=idx.map(i=>R[i+1].c/R[i].c-1),cut=Math.floor(idx.length*.8),f1=forest(X.slice(0,cut),y.slice(0,cut)),
+ti=idx.slice(cut),base=ti.map(i=>R[i].c),act=ti.map(i=>R[i+1].c),pr=X.slice(cut).map((x,k)=>base[k]*(1+pf(f1,x))),N=act.length,
+mean=act.reduce((a,b)=>a+b)/N,sse=act.reduce((s,a,k)=>s+(a-pr[k])**2,0),sst=act.reduce((s,a)=>s+(a-mean)**2,0),
+m={mae:act.reduce((s,a,k)=>s+Math.abs(a-pr[k]),0)/N,rmse:Math.sqrt(sse/N),r2:1-sse/sst,dir:100*act.filter((a,k)=>Math.sign(pr[k]-base[k])===Math.sign(a-base[k])).length/N,
+baseMae:act.reduce((s,a,k)=>s+Math.abs(a-base[k]),0)/N},ch=pf(forest(X,y),F[n-1]),last=R[n-1].c;
+return{last,date:R[n-1].d,predicted:last*(1+ch),change:ch*100,metrics:m,chart:ti.map((i,k)=>({d:R[i+1].d,a:act[k],p:pr[k]})).slice(-60)}}
+function parseCSV(text){const L=text.replace(/\r/g,'').split('\n').map(l=>l.split(',').map(x=>x.replace(/"/g,'').trim())),h=L.findIndex(r=>/^(date|datetime)$/i.test(r[0]));
+if(h<0)throw Error('CSV needs a header row starting with Date');const H=L[h].map(x=>x.toLowerCase()),col=k=>H.indexOf(k);
+if(['open','high','low','close'].some(k=>col(k)<0))throw Error('CSV needs Open, High, Low and Close columns');
+const R=L.slice(h+1).map(r=>({d:(r[0]||'').slice(0,10),o:+r[col('open')],h:+r[col('high')],l:+r[col('low')],c:+r[col('close')],v:+(r[col('volume')]||0)}))
+.filter(r=>/^\d{4}-\d\d-\d\d$/.test(r.d)&&r.o>0&&r.h>0&&r.l>0&&r.c>0).sort((a,b)=>a.d<b.d?-1:1);if(R.length<30)throw Error('Too few valid rows in CSV');return R}
+//CORE-END
+const $=id=>document.getElementById(id),say=m=>{$('msg').textContent=m};
+const S={get:(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch(e){return d}},set:(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v));return true}catch(e){say('Browser storage is full or blocked.');return false}}};
+const STOCKS={'RELIANCE.NS':'Reliance','TCS.NS':'TCS','INFY.NS':'Infosys','HDFCBANK.NS':'HDFC Bank','SBIN.NS':'State Bank of India','ICICIBANK.NS':'ICICI Bank','ITC.NS':'ITC','WIPRO.NS':'Wipro','HCLTECH.NS':'HCLTech','LT.NS':'Larsen & Toubro','AXISBANK.NS':'Axis Bank','BHARTIARTL.NS':'Bharti Airtel','MARUTI.NS':'Maruti Suzuki','SUNPHARMA.NS':'Sun Pharma','TITAN.NS':'Titan','ASIANPAINT.NS':'Asian Paints','AAPL':'Apple','MSFT':'Microsoft','GOOGL':'Alphabet','AMZN':'Amazon','TSLA':'Tesla','NVDA':'NVIDIA','META':'Meta','NFLX':'Netflix'};
+let me=null,charts={};
+const hex=b=>[...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,'0')).join('');
+async function hashPw(pw,salt){const k=await crypto.subtle.importKey('raw',new TextEncoder().encode(pw),'PBKDF2',false,['deriveBits']);
+return hex(await crypto.subtle.deriveBits({name:'PBKDF2',salt:new TextEncoder().encode(salt),iterations:100000,hash:'SHA-256'},k,256))}
+async function addUser(name,email,pw){const users=S.get('users',{}),salt=hex(crypto.getRandomValues(new Uint8Array(16)));users[name]={email,salt,hash:await hashPw(pw,salt)};S.set('users',users)}
+function draw(id,labels,sets){const cv=$(id),dpr=devicePixelRatio||1,w=cv.clientWidth||600,h=cv.clientHeight||280;cv.width=w*dpr;cv.height=h*dpr;const g=cv.getContext('2d');g.scale(dpr,dpr);
+const fg=getComputedStyle(document.body).color,all=sets.flatMap(s=>s.data.filter(v=>v!=null)),lo=Math.min(...all),hi=Math.max(...all),P=44,X=i=>P+i*(w-P-10)/Math.max(labels.length-1,1),Y=v=>h-24-(v-lo)/((hi-lo)||1)*(h-40);
+g.font='11px sans-serif';g.fillStyle=fg;g.strokeStyle='#8a97ad55';for(let k=0;k<=4;k++){const v=lo+(hi-lo)*k/4;g.beginPath();g.moveTo(P,Y(v));g.lineTo(w-10,Y(v));g.stroke();g.fillText(v.toFixed(1),2,Y(v)+4)}
+g.fillText(labels[0]||'',P,h-6);g.fillText(labels[labels.length-1]||'',w-70,h-6);
+sets.forEach((s,k)=>{g.strokeStyle=s.color;g.lineWidth=2;g.beginPath();let on=false;s.data.forEach((v,i)=>{if(v==null)return;on?g.lineTo(X(i),Y(v)):g.moveTo(X(i),Y(v));on=true});g.stroke();g.fillStyle=s.color;g.fillText(s.name,P+k*130,12)})}
+const sym=()=>($('custom').value.trim()||$('sym').value).toUpperCase(),store=s=>S.get('d:'+s,null);
+function rowsFor(s){const d=store(s);if(!d)throw Error('No data loaded for '+s+'. Use Load live data or Load CSV file.');return d.rows}
+function showQuote(){const s=sym(),d=store(s);if(!d){$('quote').textContent='No data loaded for '+s+'.';return}
+const n=+$('period').value,R=n?d.rows.slice(-n):d.rows,a=d.rows.at(-1),b=d.rows.at(-2)||a,c=a.c-b.c;
+$('quote').replaceChildren();const g=document.createElement('div');g.className='grid';
+[['Company',STOCKS[s]||s],['Last close',a.c.toFixed(2)],['Previous close',b.c.toFixed(2)],['Change',`${c.toFixed(2)} (${(100*c/b.c).toFixed(2)}%)`],['Open',a.o.toFixed(2)],['High',a.h.toFixed(2)],['Low',a.l.toFixed(2)],['Volume',a.v.toLocaleString()]].forEach(([k,v],i)=>{const e=document.createElement('div');e.textContent=k;const x=document.createElement('b');x.textContent=v;if(k==='Change')x.className=c<0?'down':'up';e.append(x);g.append(e)});
+const note=document.createElement('div');note.className='mut';note.textContent=`Date ${a.d}. Source: ${d.source}. Historical data, not real-time.`;$('quote').append(g,note);
+draw('chart',R.map(r=>r.d),[{name:s+' close',data:R.map(r=>r.c),color:R.at(-1).c>=R[0].c?'#2fbf71':'#ef5b5b'}])}
+async function load(R,source){const s=sym();if(!S.set('d:'+s,{rows:R.slice(-1300),source,loaded:new Date().toISOString()}))return;say(`Loaded ${R.length} days for ${s}.`);showQuote()}
+async function live(s){const r=await fetch(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(s)}?range=5y&interval=1d`);if(!r.ok)throw Error('HTTP '+r.status);
+const j=await r.json(),res=j.chart&&j.chart.result&&j.chart.result[0];if(!res)throw Error('No data returned for '+s);const q=res.indicators.quote[0];
+return res.timestamp.map((t,i)=>({d:new Date(t*1000).toISOString().slice(0,10),o:q.open[i],h:q.high[i],l:q.low[i],c:q.close[i],v:q.volume[i]||0})).filter(r=>r.c>0&&r.o>0&&r.h>0&&r.l>0)}
+const guard=fn=>async()=>{try{await fn()}catch(e){say(e.message)}};
+const go=(id,fn)=>$(id).onclick=guard(async()=>{$(id).disabled=true;say('Working…');try{await fn();}finally{$(id).disabled=false}});
+const FAQ=[[['stock market'],'The stock market is where shares of companies are bought and sold.'],[['nse'],'NSE is the National Stock Exchange of India.'],[['bse'],'BSE is the Bombay Stock Exchange, Asia\'s oldest exchange.'],[['share'],'A share is a unit of ownership in a company.'],[['stock price','price'],'A stock price is what buyers and sellers currently agree to trade one share for. This app shows historical or delayed data, not live quotes.'],
+[['rsi'],'RSI (Relative Strength Index) is a 0-100 momentum indicator. Above 70 is often called overbought, below 30 oversold.'],[['macd'],'MACD is the 12-day exponential average minus the 26-day one. It shows trend momentum.'],[['moving average'],'A moving average is the average closing price over the last N days. It smooths short-term noise.'],[['bullish'],'A bullish market is one where prices are rising or expected to rise.'],[['bearish'],'A bearish market is one where prices are falling or expected to fall.'],
+[['accurate','accuracy'],'Check the metrics after each prediction: MAE, RMSE, R², direction accuracy, and the no-change baseline. If the model\'s MAE is not below the baseline, it adds no value. No prediction is guaranteed.'],[['predict','prediction','ai'],'The Extra Trees model learns from past prices, moving averages, RSI, MACD and lags. It estimates the next trading day\'s close. Estimates are experimental.'],
+[['search'],'Pick a stock in the list or type any symbol, then load live data or a CSV file.'],[['watchlist'],'Load a stock on the Dashboard, then press Add to watchlist.'],[['result','mean'],'The result shows the last close, the estimated next close and the percentage change. It is an estimate, not advice.'],[['profit','buy','sell','invest'],'I cannot promise profits or tell you what to buy. Use the data and metrics as learning tools.']];
+function reply(t){t=t.toLowerCase();const f=FAQ.find(([k])=>k.some(w=>t.includes(w)));return f?f[1]:'I can explain NSE, BSE, shares, RSI, MACD, moving averages, bull and bear markets, and how this app works.'}
+function list(id,items,txt,del){const ul=$(id);ul.replaceChildren(...items.map((it,i)=>{const li=document.createElement('li'),s=document.createElement('span');s.textContent=txt(it);li.append(s);
+const b=document.createElement('button');b.className='g';b.textContent=del?'Remove':'Open';b.onclick=()=>del?del(i):openSym(it);li.append(b);return li}));if(!items.length)ul.textContent='Nothing here yet.'}
+function openSym(s){$('custom').value=STOCKS[s]?'':s;$('sym').value=STOCKS[s]?s:$('sym').value;tab('Dashboard');showQuote()}
+function tab(t){document.querySelectorAll('[data-tab]').forEach(s=>s.hidden=s.dataset.tab!==t);[...$('nav').children].forEach(b=>b.classList.toggle('on',b.textContent===t));say('');
+const wl=S.get('w:'+me,[]),hl=S.get('h:'+me,[]);
+if(t==='Watchlist')list('wl',wl,s=>`${s} ${STOCKS[s]||''}`,i=>{wl.splice(i,1);S.set('w:'+me,wl);tab('Watchlist')});
+if(t==='History')list('hl',hl,h=>`${h.s} (${h.d}): close ${h.last.toFixed(2)}, estimate ${h.p.toFixed(2)} (${h.c.toFixed(2)}%)`,i=>{hl.splice(i,1);S.set('h:'+me,hl);tab('History')});
+if(t==='Profile'){const u=S.get('users',{})[me];$('profile').textContent=`${me} | ${u.email} | ${hl.length} predictions | ${wl.length} watchlist stocks`}}
+function enter(){$('auth').hidden=true;$('app').hidden=$('logout').hidden=false;tab('Dashboard')}
+go('login',async()=>{if(!crypto.subtle)throw Error('Open this page from http://localhost or a modern browser (secure context needed).');
+const n=$('u').value.trim(),users=S.get('users',{}),u=users[n]||Object.entries(users).find(([,v])=>v.email===n)?.[1],name=users[n]?n:Object.keys(users).find(k=>users[k]===u);
+if(!u||await hashPw($('p').value,u.salt)!==u.hash)throw Error('Invalid credentials');me=name;S.set('session',name);enter()});
+go('register',async()=>{const n=$('u').value.trim(),e=$('e').value.trim(),p=$('p').value,users=S.get('users',{});
+if(n.length<3||!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e)||p.length<8)throw Error('Username (3+), valid email and password (8+) are required');
+if(users[n]||Object.values(users).some(v=>v.email===e))throw Error('Username or email already exists');await addUser(n,e,p);say('Registered. You can log in now.')});
+go('live',async()=>{try{await load(await live(sym()),'Yahoo Finance (live request, delayed)')}catch(e){throw Error('Live loading failed ('+e.message+'). Browsers often block it; use Load CSV file instead.')}});
+$('csvbtn').onclick=()=>$('csv').click();
+$('csv').onchange=guard(async()=>{const f=$('csv').files[0];if(!f)return;await load(parseCSV(await f.text()),'CSV file '+f.name);$('csv').value=''});
+$('period').onchange=showQuote;$('sym').onchange=()=>{$('custom').value='';showQuote()};
+go('predict',async()=>{const s=sym(),R=rowsFor(s);await new Promise(r=>setTimeout(r,30));const d=runModel(R),m=d.metrics;
+$('result').textContent=`${STOCKS[s]||s}: last close ${d.last.toFixed(2)} (${d.date}). Next-day estimate ${d.predicted.toFixed(2)} (${d.change.toFixed(2)}%, ${d.change>0?'Up':'Down'}). Held-out test: MAE ${m.mae.toFixed(2)} vs no-change baseline ${m.baseMae.toFixed(2)}, RMSE ${m.rmse.toFixed(2)}, R² ${m.r2.toFixed(3)}, direction ${m.dir.toFixed(1)}%. Model: Extra Trees. Experimental, not guaranteed.`;
+draw('chart',d.chart.map(r=>r.d),[{name:'Actual',data:d.chart.map(r=>r.a),color:'#4f8cff'},{name:'Predicted',data:d.chart.map(r=>r.p),color:'#e8b64c'}]);
+const h=S.get('h:'+me,[]);h.unshift({s,d:d.date,last:d.last,p:d.predicted,c:d.change});S.set('h:'+me,h.slice(0,100));say('')});
+go('watch',async()=>{const s=sym(),w=S.get('w:'+me,[]);if(!/^[A-Z0-9.&^-]{1,15}$/.test(s))throw Error('Invalid symbol');if(w.includes(s))throw Error('Already in watchlist');w.push(s);S.set('w:'+me,w);say(s+' added to watchlist.')});
+go('compare',async()=>{const syms=$('cmp').value.split(',').map(x=>x.trim().toUpperCase()).filter(Boolean),sets=[],cols=['#4f8cff','#2fbf71','#e8b64c','#ef5b5b'];
+if(syms.length<2||syms.length>4)throw Error('Enter 2 to 4 symbols');const data=syms.map(s=>rowsFor(s).slice(-252)),dates=[...new Set(data.flatMap(r=>r.map(x=>x.d)))].sort();
+data.forEach((r,i)=>{const m=new Map(r.map(x=>[x.d,100*(x.c/r[0].c-1)]));sets.push({name:syms[i],data:dates.map(d=>m.has(d)?m.get(d):null),color:cols[i]})});draw('cchart',dates,sets);say('')});
+function bubble(c,t){const p=document.createElement('div');p.className=c;p.textContent=t;$('chat').append(p)}
+go('send',async()=>{const q=$('q').value.trim();if(!q||q.length>500)throw Error('Type a question (up to 500 characters)');bubble('you','You: '+q);bubble('bot','StockBot: '+reply(q));$('q').value='';say('')});
+$('clear').onclick=()=>$('chat').replaceChildren();
+$('theme').onclick=()=>{document.body.classList.toggle('light');S.set('light',document.body.classList.contains('light'))};
+$('logout').onclick=()=>{S.set('session',null);location.reload()};
+document.querySelectorAll('[data-copy]').forEach(b=>b.onclick=()=>{navigator.clipboard.writeText(b.dataset.copy).then(()=>say('Copied.'),()=>say('Copy failed; select the text manually.'))});
+['Dashboard','Compare','Watchlist','History','StockBot','Profile'].forEach(t=>{const b=document.createElement('button');b.textContent=t;b.onclick=()=>tab(t);$('nav').append(b)});
+$('sym').replaceChildren(...Object.entries(STOCKS).map(([k,v])=>new Option(`${v} (${k})`,k)));
+if(S.get('light',false))document.body.classList.add('light');
+(async()=>{if(crypto.subtle&&!S.get('users',{})['vansh@123'])await addUser('vansh@123','demo@example.com','Password12345');
+const s=S.get('session',null);if(s&&S.get('users',{})[s]){me=s;enter()}})();
+</script></body></html>
